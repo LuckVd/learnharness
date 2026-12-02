@@ -431,7 +431,10 @@ function createChatGPT({ store, openExternal, fetch: request = globalThis.fetch,
 			if (!active()) return modelValue();
 			// Discovery is identity/scope authorization, not an invented model lease.
 			const token = await credential(false);
-			const discover = () => json(`${RESOURCE}/models`, { headers: { Authorization: `Bearer ${token.accessToken}` }, signal: AbortSignal.any([transportAbort.signal, AbortSignal.timeout(15000)]) });
+			// Local patch (2026-12-01): discover on the ChatGPT codex backend — api.openai.com/v1
+			// needs org API scopes that subscription tokens don't carry; the codex backend
+			// serves the plan catalog to the same token with the account id header.
+			const discover = () => json(`https://chatgpt.com/backend-api/codex/models?client_version=1.0.0`, { headers: { Authorization: `Bearer ${token.accessToken}`, "chatgpt-account-id": token.accountId }, signal: AbortSignal.any([transportAbort.signal, AbortSignal.timeout(15000)]) });
 			let body;
 			try {
 				body = await discover();
