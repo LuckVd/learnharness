@@ -55,6 +55,47 @@ function tryParse(raw: string): unknown {
 	}
 }
 
+/** THE MODEL-ESCAPE SANITIZER (owner, 2026-12-01 — the GLM LaTeX wobble):
+ * some tool-call arguments arrive with literal two-char "\r" sequences
+ * sprinkled between tokens and over-escaped math ("\\theta" for "\theta"),
+ * while the same turn's plain-text fields are clean — the dock then renders
+ * raw LaTeX with visible junk. Repair is text-level, deliberately narrow:
+ *  - a backslash-r NOT followed by a letter is junk padding ("\right",
+ *    "\rho" keep their slash); prose never legitimately carries it;
+ *  - inside $…$ / $$…$$ math spans, a doubled backslash before a letter is
+ *    the over-escape (LaTeX's own linebreak \\ is only ever followed by
+ *    space, [, *, or end — never a letter).
+ * Observed on zai-coding-cn/glm-5.3-flash (the GLM tool-argument lineage
+ * here dates to the 2026-10-04 incident); provider-agnostic repair.
+ * Prose outside math keeps every backslash. Well-formed strings pass
+ * through unchanged, so unchanged input still returns the same reference. */
+function sanitizeModelText(text: string): string {
+	let out = text.replace(/\\r(?![A-Za-z])/g, "");
+	out = out.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)/g, (span) =>
+		span.replace(/\\\\(?=[A-Za-z])/g, "\\"),
+	);
+	return out;
+}
+
+function sanitizeModelStrings(value: unknown): { value: unknown; changed: boolean } {
+	if (typeof value === "string") {
+		const fixed = sanitizeModelText(value);
+		return { value: fixed, changed: fixed !== value };
+	}
+	if (Array.isArray(value)) {
+		let arr: unknown[] | null = null;
+		value.forEach((item, i) => {
+			const r = sanitizeModelStrings(item);
+			if (r.changed) {
+				arr ??= [...value];
+				arr[i] = r.value;
+			}
+		});
+		return arr ? { value: arr, changed: true } : { value, changed: false };
+	}
+	return { value, changed: false };
+}
+
 export function healEncodedArguments(
 	args: unknown,
 	schema: { properties?: Record<string, PropSchema> },
@@ -65,7 +106,20 @@ export function healEncodedArguments(
 	let healed: Record<string, unknown> | null = null;
 	for (const [key, prop] of Object.entries(properties)) {
 		const raw = (args as Record<string, unknown>)[key];
+		if (Array.isArray(raw)) {
+			const r = sanitizeModelStrings(raw);
+			if (r.changed) {
+				healed ??= { ...(args as Record<string, unknown>) };
+				healed[key] = r.value;
+			}
+			continue;
+		}
 		if (typeof raw !== "string") continue;
+		const text = sanitizeModelText(raw);
+		if (text !== raw) {
+			healed ??= { ...(args as Record<string, unknown>) };
+			healed[key] = text;
+		}
 		const parsed = tryParse(raw);
 		let fixed: unknown;
 		const literals = literalsOf(prop);
