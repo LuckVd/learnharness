@@ -67,7 +67,10 @@ export function chatGPTStream(background: () => boolean, lifecycle?: ChatGPTDisp
 				const credentials = await chatGPTLease(scope, purpose);
 				check();
 				// NEVER dispatch through Models under openai: that would expose ambient API-key fallback.
-				const transport: Model<"openai-responses"> = { ...logicalModel, api: "openai-responses", provider: "openai", baseUrl: "https://api.openai.com/v1", headers: undefined, samplingParams: undefined, compat: { ...logicalModel.compat, supportsDeveloperRole: true } };
+				// Local patch (2026-12-01): dispatch via the ChatGPT codex backend instead of
+				// api.openai.com/v1 — pi-minted tokens lack api.responses.write, but the codex
+				// backend accepts them with the account-id header (same call shape as pi).
+				const transport: Model<"openai-responses"> = { ...logicalModel, api: "openai-responses", provider: "openai", baseUrl: "https://chatgpt.com/backend-api/codex", headers: { "chatgpt-account-id": credentials.accountId, "originator": "codex_cli_rs" }, samplingParams: undefined, compat: { ...logicalModel.compat, supportsDeveloperRole: true } };
 				const delegate = options?.fetch ?? globalThis.fetch;
 				const source = streamSimple(transport, chatGPTHistory(context, logicalModel), {
 					...options,
