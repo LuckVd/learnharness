@@ -188,3 +188,108 @@ describe("the display mirror — raw records heal on read", () => {
 		assert.deepEqual(parsed ? coerceCorrectAnswer(parsed.correctAnswer, parsed.options.map((o) => o.value ?? o.label)) : [], ["parmenides"]);
 	});
 });
+
+describe("the CR padding shapes — glm-5.3-flash argument padding (2026-12-01/02)", () => {
+	/** The 2026-12-02 incident's exact label: REAL CR control characters
+	 *  (the JSON \r escape decoded), not the literal backslash-r pair. */
+	const REAL_CR_LABEL = "这是人为强制的约束\r:参数只允许朝降低损失的方向移动\r,否则训练无法收敛";
+	const CLEAN_LABEL = "这是人为强制的约束:参数只允许朝降低损失的方向移动,否则训练无法收敛";
+
+	function crQuiz(label: string) {
+		return {
+			question: "训练时最常用的优化方法是梯度下降。这个更新式里的减号为什么成立?",
+			options: [
+				{ label, value: "b" },
+				{ label: "减号来自学习率的符号约定", value: "c" },
+			],
+			explanation: "梯度指向损失上升最快的方向,取反就是下降最快的方向。",
+			correctAnswer: ["b"],
+		};
+	}
+
+	it("strips real CR control characters from string members (the 2026-12-02 incident)", () => {
+		const healed = healEncodedArguments(crQuiz(REAL_CR_LABEL), quizInputObject) as {
+			options: Array<{ label: string }>;
+		};
+		assert.equal(healed.options[0]?.label, CLEAN_LABEL);
+	});
+
+	it("keeps a CRLF as the legitimate break it looks like", () => {
+		const healed = healEncodedArguments(
+			{ question: "第一行\r\n第二行" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, "第一行\r\n第二行");
+	});
+
+	it("keeps CR + letters — the display-math marker for a CR-split command", () => {
+		// tool-parts' display-math restore rebuilds "\right" from CR+"ight";
+		// the heal must not eat that marker (the 2026-09-27 \right CR case).
+		const healed = healEncodedArguments(
+			{ question: "Evaluate \\[\\left( a \right)\\] carefully." },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, "Evaluate \\[\\left( a \right)\\] carefully.");
+	});
+
+	it("strips the literal backslash-r pair but keeps \\right and \\rho", () => {
+		const healed = healEncodedArguments(
+			{ question: String.raw`更新式\r \rho 与\right 呢\r?` },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, String.raw`更新式 \rho 与\right 呢?`);
+	});
+
+	it("keeps a LaTeX row break whose next cell starts with r", () => {
+		// `$…p&q\\r&s…$`: the second backslash + "r" is `\\` + content,
+		// never padding (the historical matrix fixture shape).
+		const matrix = String.raw`$\begin{pmatrix}p&q\\r&s\end{pmatrix}$`;
+		const healed = healEncodedArguments(
+			{ question: matrix },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, matrix);
+	});
+
+	it("strips the literal pair when the letters form no TeX command, keeping the content letter", () => {
+		// the neural-network incident: padding abutting the variable —
+		// "\rh=σ" must leave "h", the variable, behind.
+		const healed = healEncodedArguments(
+			{ question: String.raw`每一层的计算是 \rh=σ(Wx+b)` },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, String.raw`每一层的计算是 h=σ(Wx+b)`);
+	});
+
+	it("gates a real CR on the same command table; other letters lose the CR", () => {
+		const kept = healEncodedArguments(
+			{ question: "Evaluate \\[\\left( a \right)\\] carefully." },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(kept.question, "Evaluate \\[\\left( a \right)\\] carefully.");
+		const stripped = healEncodedArguments(
+			{ question: "计算\rh=σ(Wx+b)" },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(stripped.question, "计算h=σ(Wx+b)");
+	});
+
+	it("retains math over-escape for presentation (halving here corrupts heavy shapes)", () => {
+		// healOverescapedCommands (math-delims) fully recovers doubled and
+		// quadrupled forms at display; a read-seam halve turned quadrupled
+		// into three backslashes it cannot recognize. The read seam keeps
+		// the source byte-identical.
+		const overEscaped = String.raw`写作 $\\theta \leftarrow \\theta$ 完毕`;
+		const healed = healEncodedArguments(
+			{ question: overEscaped },
+			quizInputObject,
+		) as { question: string };
+		assert.equal(healed.question, overEscaped);
+	});
+
+	it("END-TO-END: parseQuizInput renders the incident's raw record with clean labels", () => {
+		const parsed = parseQuizInput(crQuiz(REAL_CR_LABEL));
+		assert.ok(parsed, "the CR-padded record must parse");
+		assert.equal(parsed?.options[0]?.label, CLEAN_LABEL);
+	});
+});

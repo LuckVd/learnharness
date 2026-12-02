@@ -24,6 +24,8 @@
  * values stay for validation to reject honestly.
  */
 
+import { knownTexCommand } from "./content-reader.ts";
+
 /** One property schema of a TypeBox object (the shapes this fork emits:
  * literal unions carry anyOf[{const}], scalars carry type). */
 type PropSchema = {
@@ -60,20 +62,45 @@ function tryParse(raw: string): unknown {
  * sprinkled between tokens and over-escaped math ("\\theta" for "\theta"),
  * while the same turn's plain-text fields are clean — the dock then renders
  * raw LaTeX with visible junk. Repair is text-level, deliberately narrow:
- *  - a backslash-r NOT followed by a letter is junk padding ("\right",
- *    "\rho" keep their slash); prose never legitimately carries it;
+ *  - a literal "\r" pair is junk unless the letters it abuts complete a
+ *    KNOWN TeX command name ("\right", "\rho" keep their slash; padding
+ *    abutting a variable — "\rh=σ", the 2026-12-02 neural-network
+ *    incident — leaves the letter behind). A preceding backslash still
+ *    vetoes: `\\` + `r` is a LaTeX row break whose next cell merely
+ *    starts with "r" (`$…\begin{pmatrix}p&q\\r&s…$`). The command table
+ *    is the shared knownTexCommand probe — the same authority
+ *    restoreMathEscapes applies for its CR recovery;
+ *  - the same padding decoded from the model's JSON \r escapes arrives as
+ *    a REAL CR control character (U+000D, 2026-12-02 incident): CommonMark
+ *    renders it as a line break, so the quiz dock broke every option label
+ *    before its ":,;". A real CR survives only as the display-math
+ *    recovery marker — CR + letters naming a known command ("\right"
+ *    arriving as CR+"ight") — or as CRLF; every other bare CR is padding;
  *  - inside $…$ / $$…$$ math spans, a doubled backslash before a letter is
- *    the over-escape (LaTeX's own linebreak \\ is only ever followed by
- *    space, [, *, or end — never a letter).
+ *    the over-escape — but it is deliberately NOT healed here: halving at
+ *    the read seam corrupted heavier shapes into intermediates the
+ *    presentation layer cannot recognize (a quadrupled command arrived as
+ *    three backslashes, and repairMathForDisplay rendered `\\\mathbb`
+ *    junk). Math over-escape recovery belongs entirely to math-delims'
+ *    healOverescapedCommands, which fully recovers doubled and quadrupled
+ *    forms (2026-12-02 ruling; the 2026-12-01 span pass was removed).
  * Observed on zai-coding-cn/glm-5.3-flash (the GLM tool-argument lineage
  * here dates to the 2026-10-04 incident); provider-agnostic repair.
  * Prose outside math keeps every backslash. Well-formed strings pass
  * through unchanged, so unchanged input still returns the same reference. */
 function sanitizeModelText(text: string): string {
-	let out = text.replace(/\\r(?![A-Za-z])/g, "");
-	out = out.replace(/(\$\$[\s\S]*?\$\$|\$[^$\n]*?\$)/g, (span) =>
-		span.replace(/\\\\(?=[A-Za-z])/g, "\\"),
-	);
+	// A literal "\r" pair is junk unless the letters it abuts complete a
+	// known TeX command name ("\right", "\rho" keep their slash; padding
+	// abutting a variable — "\rh=σ" — leaves the letter behind). A
+	// preceding backslash still vetoes: `\\` + `r` is a LaTeX row break
+	// whose next cell merely starts with "r".
+	let out = text.replace(/(?<!\\)\\r([A-Za-z]*)/g, (match: string, suffix: string) =>
+		suffix && knownTexCommand("r" + suffix) ? match : suffix);
+	// The same predicate gates a REAL CR: it survives only as the
+	// display-math recovery marker — CR + letters naming a command — or as
+	// CRLF. Any other bare CR is padding.
+	out = out.replace(/\r([A-Za-z]*)/g, (match: string, suffix: string, offset: number) =>
+		out[offset + 1] === "\n" || (suffix && knownTexCommand("r" + suffix)) ? match : suffix);
 	return out;
 }
 
@@ -93,6 +120,21 @@ function sanitizeModelStrings(value: unknown): { value: unknown; changed: boolea
 		});
 		return arr ? { value: arr, changed: true } : { value, changed: false };
 	}
+	// Plain objects too — quiz options are an array of {label, value}
+	// records, and without this branch the labels never reached the
+	// sanitizer at all (the 2026-12-02 incident: labels dirty while the
+	// top-level question field came out clean).
+	if (typeof value === "object" && value !== null) {
+		let out: Record<string, unknown> | null = null;
+		for (const [k, v] of Object.entries(value)) {
+			const r = sanitizeModelStrings(v);
+			if (r.changed) {
+				out ??= { ...(value as Record<string, unknown>) };
+				out[k] = r.value;
+			}
+		}
+		return out ? { value: out, changed: true } : { value, changed: false };
+	}
 	return { value, changed: false };
 }
 
@@ -106,20 +148,12 @@ export function healEncodedArguments(
 	let healed: Record<string, unknown> | null = null;
 	for (const [key, prop] of Object.entries(properties)) {
 		const raw = (args as Record<string, unknown>)[key];
-		if (Array.isArray(raw)) {
-			const r = sanitizeModelStrings(raw);
-			if (r.changed) {
-				healed ??= { ...(args as Record<string, unknown>) };
-				healed[key] = r.value;
-			}
-			continue;
+		const clean = sanitizeModelStrings(raw);
+		if (clean.changed) {
+			healed ??= { ...(args as Record<string, unknown>) };
+			healed[key] = clean.value;
 		}
 		if (typeof raw !== "string") continue;
-		const text = sanitizeModelText(raw);
-		if (text !== raw) {
-			healed ??= { ...(args as Record<string, unknown>) };
-			healed[key] = text;
-		}
 		const parsed = tryParse(raw);
 		let fixed: unknown;
 		const literals = literalsOf(prop);
