@@ -196,12 +196,14 @@ export function rootRem(doc: Document | undefined = typeof document === "undefin
 }
 
 /** The question card's geometry at a root font size (px): the dock
- *  container's width (46rem), its horizontal chrome (px-4 padding + the
- *  shell's 1px borders), the card's default inner width (the container less
- *  that) and the column floor (owner: half the default card, 23rem). */
+ *  container's width (56rem — widened from the reference's 46rem, owner
+ *  2026-12-01: CJK question text + options wrapped too aggressively at the
+ *  narrower card), its horizontal chrome (px-4 padding + the shell's 1px
+ *  borders), the card's default inner width (the container less that) and
+ *  the column floor (kept at 23rem). */
 export function questionCardGeometry(rem = 16) {
 	const chrome = 2 * rem + 2;
-	return { container: 46 * rem, chrome, base: 46 * rem - chrome, floor: 23 * rem };
+	return { container: 56 * rem, chrome, base: 56 * rem - chrome, floor: 23 * rem };
 }
 
 /** The widest the dock container may grow (px): the Transcript width

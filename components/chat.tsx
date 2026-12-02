@@ -140,11 +140,13 @@ import { toggleAllDisclosures } from "@/components/disclosure-store";
  * Full (unset) is exactly the full-bleed column above.
  */
 const COLUMN = "lh-transcript-column mx-auto w-full px-6";
-const DOCK = "mx-auto w-full max-w-[46rem] px-4";
-// The DOCK container's fixed width (46rem, questionCardGeometry at the
-// root font size — with its horizontal chrome, px-4 + the shell's 1px
-// borders: an adapted card's content width plus that chrome is the
-// container's max width) and the plan marginalia's
+const DOCK = "mx-auto w-full max-w-[56rem] px-4";
+// The DOCK container's width (56rem — widened from the reference's 46rem,
+// owner 2026-12-01: CJK question/option text wrapped too aggressively; keep
+// in sync with questionCardGeometry's container and the DOCK class here).
+// With its horizontal chrome, px-4 + the shell's 1px borders: an adapted
+// card's content width plus that chrome is the container's max width. The
+// same numbers drive the plan marginalia's
 // geometry (owner, plan-placement round): the bare diagram sits in the
 // dock band's RIGHT flank — MARGIN_GAP from the DOCK container's edge and
 // the same from the column's right edge. The box width is pure CSS, so
